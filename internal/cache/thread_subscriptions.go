@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -53,6 +54,22 @@ ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
 	_, err := db.conn.Exec(q, workspaceID, channelID, threadTS, lastRead, activeInt, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("upserting thread_subscriptions: %w", err)
+	}
+	return nil
+}
+
+// SetThreadSubscriptionActive follows or unfollows a thread the cache
+// already has a row for, keeping its read cursor. It never creates a row:
+// one without a cursor would show the whole thread as unread, and Slack's
+// thread_subscribed event brings the row with its cursor.
+func (db *DB) SetThreadSubscriptionActive(workspaceID, channelID, threadTS string, active bool) error {
+	const q = `
+UPDATE thread_subscriptions
+SET active = ?, updated_at = ?
+WHERE workspace_id=? AND channel_id=? AND thread_ts=?
+`
+	if _, err := db.conn.Exec(q, active, time.Now().Unix(), workspaceID, channelID, threadTS); err != nil {
+		return fmt.Errorf("updating thread subscription: %w", err)
 	}
 	return nil
 }
@@ -211,6 +228,15 @@ ORDER BY channel_id, thread_ts
 // happened while the WS was disconnected. Tombstoning preserves the
 // row's LastRead so a later re-subscribe doesn't lose history.
 func (db *DB) ReconcileThreadSubscriptions(workspaceID string, fresh []ThreadSubscription) error {
+	return db.ReconcileThreadSubscriptionsAsOf(workspaceID, fresh, math.MaxInt64)
+}
+
+// ReconcileThreadSubscriptionsAsOf is ReconcileThreadSubscriptions for a
+// list requested at asOf: a row written in a later second keeps its
+// `active`, because the user may have followed or unfollowed the thread
+// after Slack put the list together. Other writes count too; the next
+// sync settles those.
+func (db *DB) ReconcileThreadSubscriptionsAsOf(workspaceID string, fresh []ThreadSubscription, asOf int64) error {
 	if workspaceID == "" {
 		return fmt.Errorf("ReconcileThreadSubscriptions: workspaceID required")
 	}
@@ -240,11 +266,11 @@ VALUES (?, ?, ?, ?, ?, 1, ?)
 ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
     last_read    = excluded.last_read,
     latest_reply = excluded.latest_reply,
-    active       = 1,
+    active       = CASE WHEN thread_subscriptions.updated_at > ? THEN thread_subscriptions.active ELSE 1 END,
     updated_at   = excluded.updated_at
 `
 	for _, s := range fresh {
-		if _, err := tx.Exec(upsertQ, workspaceID, s.ChannelID, s.ThreadTS, s.LastRead, s.LatestReply, now); err != nil {
+		if _, err := tx.Exec(upsertQ, workspaceID, s.ChannelID, s.ThreadTS, s.LastRead, s.LatestReply, now, asOf); err != nil {
 			return fmt.Errorf("upserting fresh subscription (%s/%s): %w", s.ChannelID, s.ThreadTS, err)
 		}
 	}
@@ -253,8 +279,8 @@ ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
 	// tombstone them. Walk the existing active rows once; tombstone in
 	// a second pass to avoid mutating during iteration.
 	rows, err := tx.Query(
-		`SELECT channel_id, thread_ts FROM thread_subscriptions WHERE workspace_id=? AND active=1`,
-		workspaceID,
+		`SELECT channel_id, thread_ts FROM thread_subscriptions WHERE workspace_id=? AND active=1 AND updated_at <= ?`,
+		workspaceID, asOf,
 	)
 	if err != nil {
 		return fmt.Errorf("listing active for reconcile: %w", err)
