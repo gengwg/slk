@@ -297,10 +297,7 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if !changed || a.view != ViewActivity {
 			return nil, true
 		}
-		activity, unreadOnly := a.activity, a.activityView.UnreadOnly()
-		return func() tea.Msg {
-			return activity.Fetch(ids.TeamID(m.TeamID), activityFeedPageLimit, unreadOnly)
-		}, true
+		return a.fetchActivity(m.TeamID), true
 
 	case ActivityBodiesLoadedMsg:
 		if m.TeamID != a.activeTeamID {
