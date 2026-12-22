@@ -2528,6 +2528,9 @@ func (a *App) handleEnter() tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
+		if a.sidebar.IsCatchUpSelected() {
+			return a.jumpToUnread(1, keep)
+		}
 		// A section header? Toggle its collapse state and stay in
 		// place. Section headers are also navigable via j/k so the
 		// user can expand/collapse the firehose Channels section
@@ -4556,6 +4559,12 @@ func (a *App) toggleSelectedSection() bool {
 // SetSidebarStartCollapsed starts every sidebar section collapsed.
 func (a *App) SetSidebarStartCollapsed(on bool) {
 	a.sidebar.SetStartCollapsed(on)
+}
+
+// SetSidebarCatchUp shows a "Catch up" row in the sidebar while other
+// conversations are unread.
+func (a *App) SetSidebarCatchUp(on bool) {
+	a.sidebar.SetCatchUp(on)
 }
 
 // SetSidebarShowUnreadInCollapsed keeps unread channels of collapsed
