@@ -282,3 +282,17 @@ func TestActivityC_UnavailableBackendKeepsTheItem(t *testing.T) {
 		t.Errorf("status bar = %q, want the unavailable toast", got)
 	}
 }
+
+// The reload a badge change triggers is a numbered request like any other;
+// an unnumbered list would count as older than the one on screen.
+func TestActivityBadge_ReloadedListIsShown(t *testing.T) {
+	a, feed := feedApp(t, unreadMention("k1"))
+	a.Update(answer(t, a, ActivityViewActivatedMsg{}))
+	*feed = []core.ActivityItem{unreadMention("k2"), unreadMention("k1")}
+
+	a.Update(answer(t, a, ActivityBadgeUpdatedMsg{TeamID: "T1", Total: 2}))
+
+	if got := activityKeys(a); got != "k2 k1" {
+		t.Errorf("list = %q after the badge moved, want k2 k1", got)
+	}
+}
