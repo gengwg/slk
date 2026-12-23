@@ -484,6 +484,7 @@ type SettingsService interface {
 	// changes before the UI shows a switch. ThemeScopeGlobal ignores it.
 	SaveTheme(teamID, name string, scope ThemeScope)
 	SaveSidebarWidth(width int)
+	SaveThreadWidth(width int)
 }
 
 // SuppressionService holds the rules that hide authors' messages
